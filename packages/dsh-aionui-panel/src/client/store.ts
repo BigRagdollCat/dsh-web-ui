@@ -217,6 +217,16 @@ export interface ExplorerStore extends StateHandle<ExplorerState> {
   cancelSearch: () => void
   /** Refetch every expanded dir + active search after a host change event. */
   handleFsChange: () => void
+  /** Reveal a path in the OS file manager (right-click menu). */
+  revealInFileManager: (rel: string) => Promise<boolean>
+  /** Rename a path (newName is a bare name). */
+  renameEntry: (rel: string, newName: string) => Promise<boolean>
+  /** Create a directory at rel (parent dirs stay untouched). */
+  createDir: (rel: string) => Promise<boolean>
+  /** Create an empty file at rel. */
+  createFile: (rel: string) => Promise<boolean>
+  /** Delete a path (recursive for directories). */
+  deleteEntry: (rel: string) => Promise<boolean>
 }
 
 /** Read the persisted explorer UI state for a root (range-guarded). */
@@ -428,6 +438,53 @@ export function createExplorerStore(api: PanelApi): ExplorerStore {
           })
         })
       }
+    },
+    async revealInFileManager(rel: string) {
+      const root = handle.getSnapshot().root
+      if (root === '') return false
+      const result = await api.reveal(root, rel)
+      return result.ok
+    },
+    async renameEntry(rel: string, newName: string) {
+      const root = handle.getSnapshot().root
+      if (root === '' || rel === '') return false
+      const result = await api.rename(root, rel, newName)
+      if (result.ok) void this.handleFsChange()
+      return result.ok
+    },
+    async createDir(rel: string) {
+      const root = handle.getSnapshot().root
+      if (root === '') return false
+      const result = await api.mkdir(root, rel)
+      if (result.ok) {
+        // Reveal the new dir: expand its parent so it shows up immediately.
+        const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''
+        const state = handle.getSnapshot()
+        if (parent !== '' && !state.expanded.includes(parent)) this.toggleDir(parent)
+        void this.handleFsChange()
+      }
+      return result.ok
+    },
+    async createFile(rel: string) {
+      const root = handle.getSnapshot().root
+      if (root === '') return false
+      const result = await api.newFile(root, rel)
+      if (result.ok) void this.handleFsChange()
+      return result.ok
+    },
+    async deleteEntry(rel: string) {
+      const root = handle.getSnapshot().root
+      if (root === '' || rel === '') return false
+      const result = await api.delete(root, rel)
+      if (result.ok) {
+        handle.update((prev) => ({
+          ...prev,
+          selected: prev.selected === rel ? null : prev.selected,
+          dirs: dropSubtree(prev.dirs, rel),
+        }))
+        void this.handleFsChange()
+      }
+      return result.ok
     },
   })
   ;(store as unknown as Record<symbol, unknown>)[FLUSH_PERSIST] = flushPersist

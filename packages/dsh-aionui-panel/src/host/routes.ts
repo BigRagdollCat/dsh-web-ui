@@ -9,6 +9,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import type { PanelEnvelope, PanelError } from '../core/types.ts'
 import type { FsService } from './fs-service.ts'
 import type { GitService } from './git-service.ts'
@@ -18,6 +19,48 @@ const FAIL = (error: PanelError): PanelEnvelope<never> => ({ ok: false, error })
 
 /** Structural request failure (never a workspace fault). */
 const BAD_REQUEST: PanelError = { code: 'internal', message: 'malformed request' }
+
+/**
+ * Reveal a path in the OS file manager (Windows Explorer / macOS Finder /
+ * Linux file manager), selecting the entry. Fire-and-forget: Explorer's
+ * `/select,` invocation returns immediately and its exit code is not
+ * meaningful, so we spawn without waiting for a code.
+ * @param ctx - context carrying the subprocess service.
+ * @param abs - absolute path to reveal.
+ * @returns null on success, a PanelError when the spawn itself failed.
+ */
+async function revealInFileManager(ctx: Context, abs: string): Promise<PanelError | null> {
+  const platform = process.platform
+  let argv: string[]
+  if (platform === 'win32') {
+    // explorer.exe /select,"C:\path\to\file" — quote via the single argv item.
+    argv = ['explorer.exe', `/select,${abs}`]
+  } else if (platform === 'darwin') {
+    argv = ['open', '-R', abs]
+  } else {
+    // xdg-open has no "select" mode; open the parent directory instead.
+    argv = ['xdg-open', abs.replace(/[^/]+$/, '') || '/']
+  }
+  const spec: SubprocessSpawnSpec = {
+    argv,
+    stdio: {
+      stdin: 'ignore',
+      stdout: { maxBytes: 1 << 16 },
+      stderr: { maxBytes: 1 << 16 },
+    },
+    graceMs: 5_000,
+  }
+  try {
+    const handle = ctx.subprocess.spawn(spec)
+    // Not awaited beyond spawn: explorer.exe is a GUI stub that returns
+    // immediately with an arbitrary code; `open`/`xdg-open` detach similarly.
+    void handle.done.catch(() => {})
+    return null
+  } catch (error) {
+    ctx.logger.warn(`dsh-aionui-panel: reveal failed for ${abs}: ${String(error)}`)
+    return { code: 'internal', message: 'cannot open file manager' }
+  }
+}
 
 /** One SSE subscriber: a root and its last pushed git signature. */
 interface Subscriber {
@@ -281,6 +324,52 @@ export function registerPanelRoutes(ctx: Context, fs: FsService, git: GitService
         }
         const result = await git.discard(root, paths)
         json(res, 'applied' in result ? OK(result) : FAIL(result))
+        return
+      }
+      case '/aionui-panel/reveal': {
+        const path = strField(payload, 'path')
+        if (path === null) {
+          json(res, FAIL(BAD_REQUEST))
+          return
+        }
+        const resolved = await fs.resolveAbsolute(root, path)
+        if (!('ok' in resolved)) {
+          json(res, FAIL(resolved))
+          return
+        }
+        const err = await revealInFileManager(ctx, resolved.abs)
+        json(res, err === null ? OK({ ok: true as const }) : FAIL(err))
+        return
+      }
+      case '/aionui-panel/rename': {
+        const path = strField(payload, 'path')
+        const newName = strField(payload, 'newName')
+        if (path === null || newName === null) {
+          json(res, FAIL(BAD_REQUEST))
+          return
+        }
+        const result = await fs.rename(root, path, newName)
+        json(res, 'ok' in result ? OK(result) : FAIL(result))
+        return
+      }
+      case '/aionui-panel/mkdir': {
+        const path = strField(payload, 'path')
+        if (path === null) {
+          json(res, FAIL(BAD_REQUEST))
+          return
+        }
+        const result = await fs.mkdir(root, path)
+        json(res, 'ok' in result ? OK(result) : FAIL(result))
+        return
+      }
+      case '/aionui-panel/new-file': {
+        const path = strField(payload, 'path')
+        if (path === null) {
+          json(res, FAIL(BAD_REQUEST))
+          return
+        }
+        const result = await fs.newFile(root, path)
+        json(res, 'ok' in result ? OK(result) : FAIL(result))
         return
       }
       default:

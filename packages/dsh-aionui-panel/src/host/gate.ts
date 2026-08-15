@@ -8,6 +8,7 @@
  */
 
 import { realpath } from 'node:fs/promises'
+import { relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { PanelError } from '../core/types.ts'
@@ -18,12 +19,22 @@ export type GateVerdict = { ok: true; canonical: string } | { ok: false; error: 
 /** The workspace-membership check the services run on every request. */
 export type WorkspaceGate = (root: string) => Promise<GateVerdict>
 
-/** The canonical prefix check: child must live inside (or equal) the root. */
+/**
+ * The canonical prefix check: child must live inside (or equal) the root.
+ * Path-separator agnostic — `path.relative` normalizes both `/` and `\` (and
+ * drive letters on win32), so a child like `D:\root\sub` is still inside a
+ * root written as `D:/root` (the Windows bug this replaces: a `/`-joined
+ * prefix never matched `\`-separated paths, and every subdirectory list was
+ * rejected as escaping the root).
+ */
 export function isPathInside(root: string, child: string): boolean {
   if (root === '' || child === '') return false
   if (child === root) return true
-  const prefix = root.endsWith('/') ? root : `${root}/`
-  return child.startsWith(prefix)
+  const rel = relative(root, child)
+  if (rel === '') return true
+  // A relative result means same volume: reject only explicit escapes
+  // (`..` prefix) — absolute results mean different drives/roots.
+  return !rel.startsWith('..') && !/^[a-zA-Z]:[\\/]/.test(rel)
 }
 
 /**

@@ -22,6 +22,7 @@ import { FileTypeIcon } from './FileIcon.tsx'
 import { ChevronRightIcon, CloseIcon, ExpandRightIcon, SearchIcon } from './icons.tsx'
 import { ScmPanel } from './ScmPanel.tsx'
 import { activateOnKey } from './a11y.ts'
+import { ConfirmDialog, ContextMenu, PromptDialog, toast, type MenuState } from './overlay.tsx'
 import explorerCss from '../styles/explorer.module.css'
 import '../styles/tokens.module.css'
 
@@ -42,6 +43,101 @@ export function ExplorerPanel({
 }): JSX.Element {
   const state = useStore(stores.explorer)
   const [searchFocus, setSearchFocus] = useState(false)
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const [prompt, setPrompt] = useState<{
+    kind: 'rename' | 'newFile' | 'newFolder'
+    targetRel: string
+    initialValue: string
+  } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<FsEntry | null>(null)
+
+  /** Absolute path of one entry (root + '/' + rel), for copy/reveal. */
+  const absolutePath = (entry: FsEntry): string => {
+    const base = state.root.replace(/[\\/]+$/, '')
+    const sep = state.root.includes('\\') ? '\\' : '/'
+    return entry.path === '' ? base : `${base}${sep}${entry.path.split('/').join(sep)}`
+  }
+
+  const copyText = async (text: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast(t('common.copied'))
+    } catch {
+      toast(t('explorer.opFailed'))
+    }
+  }
+
+  const openMenu = (event: React.MouseEvent, entry: FsEntry): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    const parent = parentRel(entry.path)
+    setMenu({
+      x: event.clientX,
+      y: event.clientY,
+      entries: [
+        {
+          key: 'copy-path',
+          label: t('explorer.menu.copyPath'),
+          onSelect: () => void copyText(absolutePath(entry)),
+        },
+        {
+          key: 'copy-name',
+          label: t('explorer.menu.copyName'),
+          onSelect: () => void copyText(entry.name),
+        },
+        { key: 'sep-1', label: '---' },
+        {
+          key: 'reveal',
+          label: t('explorer.menu.reveal'),
+          onSelect: () => {
+            void stores.explorer.revealInFileManager(entry.path).then((ok) => {
+              if (!ok) toast(t('explorer.opFailed'))
+            })
+          },
+        },
+        { key: 'sep-2', label: '---' },
+        {
+          key: 'rename',
+          label: t('explorer.menu.rename'),
+          onSelect: () => setPrompt({ kind: 'rename', targetRel: entry.path, initialValue: entry.name }),
+        },
+        {
+          key: 'new-file',
+          label: t('explorer.menu.newFile'),
+          onSelect: () => setPrompt({ kind: 'newFile', targetRel: entry.isDir ? entry.path : parent, initialValue: '' }),
+        },
+        {
+          key: 'new-folder',
+          label: t('explorer.menu.newFolder'),
+          onSelect: () => setPrompt({ kind: 'newFolder', targetRel: entry.isDir ? entry.path : parent, initialValue: '' }),
+        },
+        { key: 'sep-3', label: '---' },
+        {
+          key: 'delete',
+          label: t('explorer.menu.delete'),
+          danger: true,
+          onSelect: () => setDeleteTarget(entry),
+        },
+      ],
+    })
+  }
+
+  const submitPrompt = (value: string): void => {
+    if (prompt === null) return
+    const { kind, targetRel } = prompt
+    const name = value.trim()
+    if (name === '') return
+    const rel = targetRel === '' ? name : `${targetRel}/${name}`
+    const op = kind === 'rename'
+      ? stores.explorer.renameEntry(prompt.targetRel, name)
+      : kind === 'newFolder'
+        ? stores.explorer.createDir(rel)
+        : stores.explorer.createFile(rel)
+    void op.then((ok) => {
+      if (!ok) toast(t('explorer.opFailed'))
+    })
+    setPrompt(null)
+  }
 
   return (
     <div className="aionui-root" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
@@ -80,11 +176,37 @@ export function ExplorerPanel({
           searchFocus={searchFocus}
           onFocusChange={setSearchFocus}
         />
-        <FileTree stores={stores} />
+        <FileTree stores={stores} onContextMenu={openMenu} />
       </div>
 
       {/* Changes tab: SCM (mounted on demand; its store outlives the tab). */}
       {state.activeTab === 'changes' && <ScmPanel stores={stores} />}
+
+      {/* Right-click menu + dialogs (portaled). */}
+      <ContextMenu state={menu} onClose={() => setMenu(null)} />
+      {prompt !== null && (
+        <PromptDialog
+          title={t(prompt.kind === 'rename' ? 'explorer.rename.title' : prompt.kind === 'newFolder' ? 'explorer.newFolder.title' : 'explorer.newFile.title')}
+          initialValue={prompt.initialValue}
+          onConfirm={submitPrompt}
+          onCancel={() => setPrompt(null)}
+        />
+      )}
+      {deleteTarget !== null && (
+        <ConfirmDialog
+          title={t('explorer.deleteConfirmTitle')}
+          body={t('explorer.deleteConfirmBody', { name: deleteTarget.name })}
+          danger
+          onConfirm={() => {
+            const target = deleteTarget
+            setDeleteTarget(null)
+            void stores.explorer.deleteEntry(target.path).then((ok) => {
+              if (!ok) toast(t('explorer.opFailed'))
+            })
+          }}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      )}
     </div>
   )
 }
@@ -185,7 +307,13 @@ function SearchResults({ stores }: { stores: PanelStores }): JSX.Element {
 }
 
 /** The lazy file tree. */
-function FileTree({ stores }: { stores: PanelStores }): JSX.Element {
+function FileTree({
+  stores,
+  onContextMenu,
+}: {
+  stores: PanelStores
+  onContextMenu: (event: React.MouseEvent, entry: FsEntry) => void
+}): JSX.Element {
   const explorer = stores.explorer
   const preview = stores.preview
   const state = useStore(explorer)
@@ -210,6 +338,7 @@ function FileTree({ stores }: { stores: PanelStores }): JSX.Element {
           dirs={state.dirs}
           root={state.root}
           stores={stores}
+          onContextMenu={onContextMenu}
         />
       ))}
     </div>
@@ -225,6 +354,7 @@ function TreeRowBase({
   dirs,
   root,
   stores,
+  onContextMenu,
 }: {
   entry: FsEntry
   depth: number
@@ -233,6 +363,7 @@ function TreeRowBase({
   dirs: Record<string, FsEntry[]>
   root: string
   stores: PanelStores
+  onContextMenu: (event: React.MouseEvent, entry: FsEntry) => void
 }): JSX.Element {
   const explorer = stores.explorer
   const preview = stores.preview
@@ -242,8 +373,10 @@ function TreeRowBase({
 
   const handleClick = (): void => {
     if (entry.isDir) {
-      // Full-row expand/collapse toggle.
+      // Full-row expand/collapse toggle; folders are selectable too, so the
+      // selection highlight follows the click (files already select below).
       explorer.toggleDir(entry.path)
+      explorer.select(entry.path)
       return
     }
     // A file: select + open in preview (dedup focuses the open tab).
@@ -258,6 +391,7 @@ function TreeRowBase({
         style={{ paddingLeft: 12 + 8 + depth * INDENT_STEP }}
         onClick={handleClick}
         onKeyDown={activateOnKey(handleClick)}
+        onContextMenu={(event) => onContextMenu(event, entry)}
         onDoubleClick={(event) => {
           // Double-click on a file: same as click (open). Folders: keep toggle.
           event.stopPropagation()
@@ -289,6 +423,7 @@ function TreeRowBase({
               dirs={dirs}
               root={root}
               stores={stores}
+              onContextMenu={onContextMenu}
             />
           ))}
         </div>
