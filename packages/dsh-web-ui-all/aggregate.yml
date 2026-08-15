@@ -10,6 +10,8 @@ patchFrom:
   - ../dsh-remote-web-ui
   - ../dsh-live-stats
   - ../dsh-ssh
+  - ../dsh-tool-smart-delegate
+  - ../dsh-session-delete
   - ../dsh-web-ui-settings
   - ../dsh-skins
 deps:
@@ -21,5 +23,7 @@ deps:
   - ../dsh-remote-web-ui
   - ../dsh-live-stats
   - ../dsh-ssh
+  - ../dsh-tool-smart-delegate
+  - ../dsh-session-delete
   - ../dsh-web-ui-settings
   - ../dsh-skins

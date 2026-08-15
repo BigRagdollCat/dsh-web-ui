@@ -42,6 +42,16 @@
     - id: ssh
       name: '@linxin666/dsh-ssh'
 
+# from ../dsh-tool-smart-delegate
+- insert:
+    - id: smart-delegate
+      name: '@linxin666/dsh-tool-smart-delegate'
+
+# from ../dsh-session-delete
+- insert:
+    - id: session-delete
+      name: '@linxin666/dsh-session-delete'
+
 # from ../dsh-web-ui-settings
 - insert:
     - id: ui-web-ui-settings
