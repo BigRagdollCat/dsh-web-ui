@@ -16,6 +16,8 @@ allowBuilds:
   ssh2: true
 
 minimumReleaseAgeExclude:
+  # 新发 RC 经常落在 pnpm minimumReleaseAge 窗口内，导致 install 半残（.pnpm 有货但无链接）
+  - '@deepseek-ai/dsh-storage-domain@0.1.0-rc.6'
   - '@deepseek-ai/dsh-agent-default-model@0.1.0-rc.6'
   - '@deepseek-ai/dsh-agent@0.1.0-rc.6'
   - '@deepseek-ai/dsh-api-remotes@0.1.0-rc.6'

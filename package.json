@@ -13,7 +13,10 @@
     "test:scripts": "node --test scripts/*.test.mjs",
     "skin:new": "node scripts/dsh-skin-new",
     "gallery:build": "node scripts/gallery-build",
-    "gallery:capture": "node scripts/capture-previews"
+    "gallery:capture": "node scripts/capture-previews",
+    "ensure-dev": "node scripts/ensure-dev.mjs",
+    "doctor": "node scripts/doctor-dev.mjs",
+    "link-profile": "node scripts/link-profile.mjs"
   },
   "devDependencies": {
     "lightningcss": "^1.32.0",

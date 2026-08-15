@@ -22,9 +22,10 @@
  *   node scripts/link-profile.mjs --dry-run  # report without changing
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, unlinkSync } from 'node:fs'
-import { dirname, join, relative, resolve as resolvePath } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { platform } from 'node:process'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolvePath(SCRIPT_DIR, '..')
@@ -51,6 +52,28 @@ export function decideLinkAction(existing, target, currentTarget) {
 
 function report(msg) {
   console.log(`[link-profile] ${msg}`)
+}
+
+/**
+ * Create a directory link that works on Windows without Developer Mode.
+ * - win32: prefer absolute junction (no admin required for dirs)
+ * - others: relative symlink (matches official profile layout)
+ */
+export function createPackageLink(linkPath, packageDir) {
+  const absTarget = resolvePath(packageDir)
+  if (platform === 'win32') {
+    symlinkSync(absTarget, linkPath, 'junction')
+    return absTarget
+  }
+  const relTarget = relative(dirname(linkPath), absTarget) || '.'
+  symlinkSync(relTarget, linkPath)
+  return relTarget
+}
+
+/** Normalize a readlink() value for comparison across relative/absolute forms. */
+export function normalizeLinkTarget(linkPath, target) {
+  if (!target) return null
+  return resolvePath(isAbsolute(target) ? target : join(dirname(linkPath), target))
 }
 
 /** Family packages publish under this scope; everything else under packages/ is not ours to link. */
@@ -105,17 +128,35 @@ function main() {
   let changed = 0
   for (const { name, dir } of packages) {
     const linkPath = join(LINK_DIR, name)
-    const target = relative(LINK_DIR, dir) // keep links relative, like the official ones
+    const desiredAbs = resolvePath(dir)
+    // Display target: absolute on Windows (junction), relative elsewhere.
+    const displayTarget = platform === 'win32' ? desiredAbs : (relative(LINK_DIR, dir) || '.')
     let existing = 'missing'
     try {
       const st = lstatSync(linkPath)
+      // Windows junctions report as directories with isSymbolicLink() === true
+      // on modern Node, but also tolerate ReparsePoint-only entries.
       existing = st.isSymbolicLink() ? 'symlink' : st.isDirectory() ? 'dir' : 'file'
     } catch {}
     let current = null
+    let currentAbs = null
     if (existing === 'symlink') {
       try { current = readlinkSync(linkPath) } catch {}
+      currentAbs = normalizeLinkTarget(linkPath, current)
+    } else if (existing === 'dir') {
+      // A junction may appear as a plain directory depending on Node/fs flags.
+      try {
+        current = readlinkSync(linkPath)
+        currentAbs = normalizeLinkTarget(linkPath, current)
+        if (currentAbs) existing = 'symlink'
+      } catch {}
     }
-    const action = decideLinkAction(existing, target, current)
+    // Compare by absolute path so relative symlink vs absolute junction both "keep".
+    const action = decideLinkAction(
+      existing,
+      desiredAbs,
+      currentAbs,
+    )
     if (action === 'keep') continue // already correct
     if (action === 'skip-report') {
       if (DRY) {
@@ -126,14 +167,14 @@ function main() {
       continue
     }
     if (action === 'create') {
-      if (DRY) { report(`would link ${name} -> ${target}`); changed++; continue }
-      symlinkSync(target, linkPath)
-      report(`linked ${name} -> ${target}`)
+      if (DRY) { report(`would link ${name} -> ${displayTarget}`); changed++; continue }
+      const made = createPackageLink(linkPath, dir)
+      report(`linked ${name} -> ${made}`)
     } else {
       if (DRY) { report(`would replace ${name} -> ${current ?? '(broken)'}`); changed++; continue }
       unlinkSync(linkPath)
-      symlinkSync(target, linkPath)
-      report(`replaced ${name} -> ${target} (was ${current ?? '(broken)'})`)
+      const made = createPackageLink(linkPath, dir)
+      report(`replaced ${name} -> ${made} (was ${current ?? '(broken)'})`)
     }
     changed++
   }
@@ -145,7 +186,7 @@ function main() {
     const linkPath = join(LINK_DIR, entry)
     let target
     try { target = readlinkSync(linkPath) } catch { continue }
-    const abs = resolvePath(LINK_DIR, target)
+    const abs = normalizeLinkTarget(linkPath, target) ?? resolvePath(LINK_DIR, target)
     const known = packages.some((p) => p.name === entry)
     if (known) continue
     if (abs.startsWith(REPO_ROOT)) continue

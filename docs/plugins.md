@@ -66,10 +66,25 @@ pnpm -r build  # 全仓构建
 
 ### 6. 本地验证
 
+**推荐一键修复/体检（Windows / 本地 link 开发必跑）：**
+
+```sh
+pnpm run ensure-dev
+# 等价于：pnpm install → node scripts/link-profile.mjs → node scripts/doctor-dev.mjs
+```
+
+`doctor-dev` 会拦截这几类曾导致 `dsh web` 起不来的问题：
+
+1. `pnpm install` 半残（`.pnpm` 有货但无 `.modules.yaml` / 包级 `node_modules` 空目录）
+2. 聚合包插件 `lib/index.js` 的运行时 import 解析失败（如缺 `@deepseek-ai/dsh-settings`、`schemastery`）
+3. 新插件未 link 进 `~/.dsh/profiles/node_modules/@linxin666/`
+4. 运行时依赖只写在 `devDependencies`、未进 `dependencies`（host 加载时找不到）
+
 两种方式任选：
 
 ```sh
 # 方式 A：用 link-profile 脚本把全家桶全部包链接进 profile（推荐；脚本自动处理 @linxin666 命名空间）
+# Windows 下会创建 junction（无需 Developer Mode）；其它平台用相对 symlink
 node scripts/link-profile.mjs            # 链接/刷新全家桶；--dry-run 预览
 
 # 方式 B：只把聚合包本身注册进 profile（聚合包的 workspace:* 依赖会回退解析到 npm 已发布版本，
@@ -83,6 +98,10 @@ dsh plugin --profile web add link:<dsh-web-ui>/packages/dsh-web-ui-all
 > 会回退拉取 npm 已发布的版本——若 npm 版本滞后或损坏（如历史上的 dsh-pet 0.1.1 缺 chunk），
 > 会出现「宿主已挂载但 UI 不显示」的现象。此时用 `node scripts/link-profile.mjs` 把仓库构建产物
 > 链接进 `~/.dsh/profiles/node_modules/@linxin666/`，即可让全部子包走本地代码。
+>
+> **运行时依赖规则**：`lib/index.js`（host 半区）里 `import` 的第三方包（如 `schemastery`）必须写在
+> `dependencies`，不能只放 `devDependencies`。`@deepseek-ai/dsh-*` 作为 peer 时，本地 link 开发
+> 仍需 `pnpm install` 把对应 `devDependencies` 落到插件可解析路径；装完后用 `pnpm run doctor` 验证。
 
 ## 第三方插件准入原则
 
